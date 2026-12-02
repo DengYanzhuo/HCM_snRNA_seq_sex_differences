@@ -56,8 +56,7 @@ top_mk <- c("CD86","CD74","HLA-DRB1","F13A1","LGMN",
 desired_order <- c("Macrophage", "Proliferating_macrophage")
 
 p <- DotPlot(seurat_obj,
-             features = top_mk,
-             scale.by ='size')+
+             features = top_mk)+
   scale_size(range = c(1, 6))+
   theme( axis.text.x.bottom =element_text(angle =45,hjust =1,vjust =1))+
   scale_y_discrete(limits = desired_order)
@@ -441,7 +440,7 @@ dev.off()
 
 #### Fig.5G ----
 seurat_obj <- readRDS("~/02_work_data/HCM_NF/raw_data/seurat_obj_group1.rds")
-seurat_obj <- subset(seurat_obj,subset = cell_type_leiden0.6 %in% "Macrophage")
+seurat_obj <- subset(seurat_obj,subset = cell_type %in% "Macrophage")
 seurat_obj <- NormalizeData(seurat_obj)
 DefaultAssay(seurat_obj) <- "RNA"
 

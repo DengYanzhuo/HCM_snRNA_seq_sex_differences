@@ -63,8 +63,7 @@ top_mk <- c("POSTN","FAP","COL1A1","MEOX1","TGFB1",
 desired_order <- c("Activated_fibroblast", "Fibroblast")
 
 p <- DotPlot(seurat_obj,
-             features = top_mk,
-             scale.by ='size')+
+             features = top_mk)+
   scale_size(range = c(1, 6))+
   theme( axis.text.x.bottom =element_text(angle =45,hjust =1,vjust =1))+
   scale_y_discrete(limits = desired_order)
@@ -133,12 +132,28 @@ ggsave(file.path("~/03_figure/HCM/Fib/01_umap_ratio/01_ratio.pdf"),
 
 
 #### Fig.4D ----
-library(GSVA)
-library(msigdbr)
-library(dplyr)
-library(stringr)
 library(Seurat)
+library(ggplot2)
+library(dplyr)
+library(tidyverse)
+library(psych)
+library(reshape2)
+library(tidyverse)
+library(SeuratDisk)
+library(msigdbr)
+library(AUCell)
+library(pheatmap)
+library(plyr)
+library(devtools)
+library(ggunchained)
+library(ggpubr)
 
+seurat_obj <- readRDS("~/data/seurat_obj_group1.rds")
+seurat_obj <- subset(seurat_obj,subset = cell_type %in% "Fibroblast")
+seurat_obj <- subset(seurat_obj,subset = cell_type_leiden0.6 %in% "Activated_fibroblast")
+seurat_obj <- NormalizeData(seurat_obj)
+
+cells_rankings <- AUCell_buildRankings(seurat_obj@assays$RNA@data) 
 category <- "C5"
 Dataset <- msigdbr(species = "Homo sapiens", category = category)
 Dataset <- Dataset %>% filter(str_detect(Dataset$gs_name,"GOBP_"))
@@ -147,12 +162,6 @@ Dataset$gs_name <- Dataset$gs_name|>
   str_replace_all("_", " ") |>
   str_to_sentence()
 a <- as.data.frame(unique(Dataset$gs_name))
-
-seurat.obj <- readRDS("~/data/seurat_obj_group1.rds")
-seurat.obj <- subset(seurat.obj,subset = cell_type %in% "Fibroblast")
-seurat.obj <- subset(seurat.obj,subset = cell_type_leiden0.6 %in% "Activated_fibroblast")
-seurat.obj <- NormalizeData(seurat.obj)
-expr <- AverageExpression(seurat.obj, group.by = "group1", assays = "RNA")[["RNA"]]
 
 feature_list <- c("Canonical wnt signaling pathway",
                   "Collagen biosynthetic process",
@@ -180,58 +189,45 @@ feature_list <- c("Canonical wnt signaling pathway",
                   "Regulation of cellular response to transforming growth factor beta stimulus"
 )
 
+
 feature_list[!(feature_list %in% Dataset$gs_name)]
 
-dataset <- Dataset %>% filter(Dataset$gs_name %in% feature_list)
+dataset <- Dataset %>% filter(Dataset$gs_name %in% feature_list) # 835 genes
 length(unique(dataset$gs_name))
 
 geneSets <- lapply(unique(dataset$gs_name), 
                    function(x){dataset$gene_symbol[dataset$gs_name == x]})
 names(geneSets) <- unique(dataset$gs_name)
 
-param <- gsvaParam(exprData = expr,
-                   geneSets = geneSets,
-                   kcdf = "Gaussian")
+cells_AUC <- AUCell_calcAUC(geneSets,
+                            cells_rankings,
+                            aucMaxRank=nrow(cells_rankings)*0.1)
 
-gsva_mat <- gsva(param, verbose = TRUE)
+AUCell_socre <- as.data.frame((cells_AUC@assays@data@listData[["AUC"]]))
 
-write.csv(gsva_mat,"~/data/GSVA/gsva_go_matrix_fiba.csv")
-
-library(limma)
-
-gsva_mat <- read.csv("~/data/GSVA/gsva_go_matrix_fiba.csv")
-rownames(gsva_mat) <- gsva_mat$X
-gsva_mat <- gsva_mat[,-1]
-colnames(gsva_mat) <- gsub("\\.", "-", colnames(gsva_mat))
-
-seurat.obj <- readRDS("~/data/seurat_obj_group1.rds")
-seurat.obj <- subset(seurat.obj,subset = cell_type %in% "Fibroblast")
-seurat.obj <- subset(seurat.obj,subset = cell_type_leiden0.6 %in% "Activated_fibroblast")
-seurat.obj <- NormalizeData(seurat.obj)
-
-metadata <- seurat.obj@meta.data
+#### limma
+metadata <- seurat_obj@meta.data
 metadata$cell_id <- rownames(metadata)
 group_list <- metadata[,c("cell_id","group1")]
-group_list <- group_list[match(colnames(gsva_mat), group_list$cell_id),]
+group_list <- group_list[match(colnames(AUCell_socre), group_list$cell_id),]
 colnames(group_list) <- c("cell_id","group")
-
 design <- model.matrix(~0+factor(group_list$group))
 colnames(design) <- levels(factor(group_list$group))
-rownames(design) <- colnames(gsva_mat)
+rownames(design) <- colnames(AUCell_socre)
 
 contrast.matrix <- makeContrasts(HF-HM, levels = design)
 
-fit <- lmFit(gsva_mat, design)
+fit <- lmFit(AUCell_socre, design)
 fit2 <- contrasts.fit(fit, contrast.matrix)
 fit2 <- eBayes(fit2)
 diff <- topTable(fit2, coef = 1, n = Inf, adjust.method = "BH", sort.by = "P")
 head(diff)
 
-write.csv(diff,"~/data/GSVA/gsva_diff_fiba.csv")
+write.csv(diff,"~/data/limma/AUCell_diff_fib_HF_HM.csv")
 
-diff <- read.csv("~/data/GSVA/gsva_diff_fiba.csv")
+diff <- read.csv("~/data/limma/AUCell_diff_fib_HF_HM.csv")
 diff$group <- ifelse( diff$logFC > 0 & diff$adj.P.Val < 0.05 ,"up" ,
-                      ifelse(diff$logFC < 0 & diff$P.Value < 0.05 ,"down","noSig"))
+                      ifelse(diff$logFC < 0 & diff$adj.P.Val < 0.05 ,"down","noSig"))
 diff2 <- diff %>% arrange(t)
 
 colnames(diff2)[1] <- "ID"
@@ -244,10 +240,10 @@ ggbarplot(diff2,x="ID",y="t",fill="group",
                       "up" = "#08519C"),
           sort.val = "asc",
           rotate = T,
-          ylab = "t value of GSVA score",
+          ylab = "t value of AUCell score",
           xlab = "GO pathways")
 
-ggsave("~/figure/Fib/11_GSVA_bar.pdf",height = 6,width = 9)
+ggsave("~/figure/Fib/12_AUCell_bar_HF_HM.pdf",height = 6,width = 9)
 
 
 #### Fig.4E ----

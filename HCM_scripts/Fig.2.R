@@ -375,8 +375,8 @@ heatmap_data <- result_df %>%
   as.matrix()
 
 star_matrix <- result_df %>%
-  dplyr::select(disease, module, FDR) %>%
-  dplyr::mutate(star = ifelse(FDR < 0.05, "*", "")) %>%
+  dplyr::select(disease, module, pvalue) %>%
+  dplyr::mutate(star = ifelse(pvalue < 0.05, "*", "")) %>%
   dplyr::select(disease, module, star) %>%
   tidyr::pivot_wider(
     names_from = module,
